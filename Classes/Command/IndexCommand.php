@@ -1,9 +1,11 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Networkteam\SolrCommands\Command;
 
+use ApacheSolrForTypo3\Solr\Domain\Index\IndexService;
 use ApacheSolrForTypo3\Solr\Domain\Site\SiteRepository;
-use ApacheSolrForTypo3\Solr\Task\IndexQueueWorkerTask;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
@@ -12,56 +14,49 @@ use TYPO3\CMS\Core\Utility\GeneralUtility;
 
 class IndexCommand extends Command
 {
-    public function configure()
+    public function __construct(
+        private readonly SiteRepository $siteRepository,
+    ) {
+        parent::__construct();
+    }
+
+    protected function configure(): void
     {
-        $this->addArgument('rootpage', InputArgument::OPTIONAL, 'Site root page id', '*');
-        $this->addArgument('limit', InputArgument::OPTIONAL, 'Limit documents per site')
-            ->setDescription('Index documents of all sites');
+        $this->setDescription('Index documents of all sites')
+            ->addArgument('rootpage', InputArgument::OPTIONAL, 'Site root page id', '*')
+            ->addArgument('limit', InputArgument::OPTIONAL, 'Limit documents per site');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        /** @var SiteRepository $siteRepository */
-        $siteRepository = GeneralUtility::makeInstance(SiteRepository::class);
-
-        if (($input->getArgument('rootpage') ?? '*') == '*') {
-            $sites = $siteRepository->getAvailableSites();
+        $rootpage = $input->getArgument('rootpage') ?? '*';
+        if ($rootpage === '*') {
+            $sites = $this->siteRepository->getAvailableSites();
         } else {
-            $sites = [];
-            $site = $siteRepository->getSiteByPageId((integer)$input->getArgument('rootpage'));
-            if ($site) {
-                $sites[] = $site;
-            }
+            $site = $this->siteRepository->getSiteByPageId((int)$rootpage);
+            $sites = $site ? [$site] : [];
         }
 
-        if ($input->hasArgument('limit') &&  (integer)$input->getArgument('limit') > 0) {
-            $limit = (integer)$input->getArgument('limit');
-        } else {
-            $limit = PHP_INT_MAX;
-        }
+        $limitArg = (int)($input->getArgument('limit') ?? 0);
+        $limit = $limitArg > 0 ? $limitArg : PHP_INT_MAX;
 
         $oneTaskFailed = false;
         foreach ($sites as $site) {
             if ($output->isVerbose()) {
-                $output->writeln(
-                    sprintf(
-                        'Indexing %s (Root page %d)',
-                        $site->getTypo3SiteObject()->getBase(),
-                        $site->getRootPageId()
-                    )
-                );
+                $output->writeln(sprintf(
+                    'Indexing %s (Root page %d)',
+                    $site->getTypo3SiteObject()->getBase(),
+                    $site->getRootPageId(),
+                ));
             }
 
-            $indexTask = GeneralUtility::makeInstance(IndexQueueWorkerTask::class);
-            $indexTask->setRootPageId($site->getRootPageId());
-            $indexTask->setDocumentsToIndexLimit($limit);
-
-            if (!$indexTask->execute()) {
+            $indexService = GeneralUtility::makeInstance(IndexService::class, $site);
+            if (!$indexService->indexItems($limit)) {
                 $oneTaskFailed = true;
                 $output->writeln(sprintf('Failed indexing site %d', $site->getRootPageId()));
             }
         }
 
-        return $oneTaskFailed === true ? Command::FAILURE : Command::SUCCESS;
+        return $oneTaskFailed ? Command::FAILURE : Command::SUCCESS;
     }
 }

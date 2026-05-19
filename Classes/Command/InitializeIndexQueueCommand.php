@@ -1,9 +1,11 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Networkteam\SolrCommands\Command;
 
+use ApacheSolrForTypo3\Solr\Domain\Index\Queue\QueueInitializationService;
 use ApacheSolrForTypo3\Solr\Domain\Site\SiteRepository;
-use ApacheSolrForTypo3\Solr\IndexQueue\Queue;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
@@ -12,47 +14,47 @@ use TYPO3\CMS\Core\Utility\GeneralUtility;
 
 class InitializeIndexQueueCommand extends Command
 {
-    public function configure()
+    public function __construct(
+        private readonly SiteRepository $siteRepository,
+        private readonly QueueInitializationService $queueInitializationService,
+    ) {
+        parent::__construct();
+    }
+
+    protected function configure(): void
     {
-        $this->addArgument('rootpage', InputArgument::OPTIONAL, 'site root page id', '*');
-        $this->addArgument('type', InputArgument::OPTIONAL, 'List of indexing configurations. Leave empty for all')
-            ->setDescription('Initialize index queue by type and site');
+        $this->setDescription('Initialize index queue by type and site')
+            ->addArgument('rootpage', InputArgument::OPTIONAL, 'Site root page id', '*')
+            ->addArgument('type', InputArgument::OPTIONAL, 'List of indexing configurations. Leave empty for all');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        /** @var SiteRepository $siteRepository */
-        $siteRepository = GeneralUtility::makeInstance(SiteRepository::class);
-
-        if ($input->getArgument('rootpage') != '*') {
-            $sites = [];
-            $site = $siteRepository->getSiteByPageId((integer)$input->getArgument('rootpage'));
-            if ($site) {
-                $sites[] = $site;
-            }
+        $rootpage = $input->getArgument('rootpage') ?? '*';
+        if ($rootpage !== '*') {
+            $site = $this->siteRepository->getSiteByPageId((int)$rootpage);
+            $sites = $site ? [$site] : [];
         } else {
-            $sites = $siteRepository->getAvailableSites();
+            $sites = $this->siteRepository->getAvailableSites();
         }
 
         $indexingConfigurations = GeneralUtility::trimExplode(',', $input->getArgument('type') ?? '*');
-        /** @var Queue $indexQueue */
-        $indexQueue = GeneralUtility::makeInstance(Queue::class);
 
-        // Even unknown configurations return true. This should better be fixed in EXT:solr.
-        $wasSuccesful = 0;
+        $failed = false;
         foreach ($sites as $site) {
-            $initializationStatus = $indexQueue->getQueueInitializationService()->initializeBySiteAndIndexConfigurations($site, $indexingConfigurations);
+            $initializationStatus = $this->queueInitializationService->initializeBySiteAndIndexConfigurations(
+                $site,
+                $indexingConfigurations,
+            );
 
-            // Even unknown configurations return true. This should better be fixed in EXT:solr.
-            $wasSuccesful = 0;
             foreach ($initializationStatus as $name => $status) {
-                if($status === false) {
-                    $wasSuccesful = 1;
+                if ($status === false) {
+                    $failed = true;
                     $output->writeln(sprintf('Failed for configuration %s', $name));
                 }
             }
         }
 
-        return $wasSuccesful;
+        return $failed ? Command::FAILURE : Command::SUCCESS;
     }
 }

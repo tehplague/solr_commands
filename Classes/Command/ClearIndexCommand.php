@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Networkteam\SolrCommands\Command;
 
 use ApacheSolrForTypo3\Solr\ConnectionManager;
@@ -9,30 +11,32 @@ use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
-use TYPO3\CMS\Core\Utility\GeneralUtility;
 
 class ClearIndexCommand extends Command
 {
-    protected function configure()
+    public function __construct(
+        private readonly SiteRepository $siteRepository,
+        private readonly ConnectionManager $connectionManager,
+    ) {
+        parent::__construct();
+    }
+
+    protected function configure(): void
     {
         $this->setDescription('Clear index')
-        ->addArgument('rootpage', InputArgument::REQUIRED, 'The root page id')
-        ->addArgument('type', InputArgument::OPTIONAL, 'A type. Normally a table name');
+            ->addArgument('rootpage', InputArgument::REQUIRED, 'The root page id')
+            ->addArgument('type', InputArgument::OPTIONAL, 'A type. Normally a table name');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        /** @var SiteRepository $siteRepository */
-        $siteRepository = GeneralUtility::makeInstance(SiteRepository::class);
-
-        $site = $siteRepository->getSiteByPageId($input->getArgument('rootpage'));
+        $site = $this->siteRepository->getSiteByPageId((int)$input->getArgument('rootpage'));
         if (!$site instanceof Site) {
             $output->writeln('Site not found');
-            return 1;
+            return Command::FAILURE;
         }
 
-        $connectionManager = GeneralUtility::makeInstance(ConnectionManager::class);
-        foreach ($connectionManager->getConnectionsBySite($site) as $connection) {
+        foreach ($this->connectionManager->getConnectionsBySite($site) as $connection) {
             if ($type = $input->getArgument('type')) {
                 $connection->getWriteService()->deleteByType($type);
             } else {
@@ -41,6 +45,6 @@ class ClearIndexCommand extends Command
             $connection->getWriteService()->commit();
         }
 
-        return 0;
+        return Command::SUCCESS;
     }
 }
